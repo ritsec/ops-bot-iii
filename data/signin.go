@@ -1,7 +1,10 @@
 package data
 
 import (
+	"errors"
+	"fmt"
 	"slices"
+	"database/sql"
 	"time"
 
 	"github.com/ritsec/ops-bot-iii/ent"
@@ -333,7 +336,11 @@ func (*signin_s) CreateIfAbsentForDate(userID string, signinType signin.Type, da
 	if err != nil {
 		return false, err
 	}
-	defer tx.Rollback()
+	defer func() {
+	    if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+	        fmt.Errorf("rollback tx failed: %v", err)
+	    }
+	}()
 
 	timestamp := date.Truncate(24 * time.Hour)
 	endOfDay := timestamp.Add(24 * time.Hour).Add(-time.Second)
