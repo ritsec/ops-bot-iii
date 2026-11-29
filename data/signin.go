@@ -344,7 +344,7 @@ func (*signin_s) CreateIfAbsentForDate(userID string, signinType signin.Type, da
 	}
 	defer func() {
 	    if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
-	        fmt.Errorf("rollback tx failed: %v", err)
+		_ = fmt.Errorf("rollback tx failed: %v", err)
 	    }
 	}()
 
