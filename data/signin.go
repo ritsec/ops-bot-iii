@@ -1,6 +1,7 @@
 package data
 
 import (
+	"slices"
 	"time"
 
 	"github.com/ritsec/ops-bot-iii/ent"
@@ -199,6 +200,47 @@ func (s *signin_s) DQuery(date time.Time, signinType signin.Type, ctx ddtrace.Sp
 	pairList.Reverse()
 
 	return pairList, nil
+}
+
+// ListByTypeSince lists all signins of signinType (or all types when signinType is "All") with timestamps at or after since, sorted ascending by timestamp.
+func (*signin_s) ListByTypeSince(since time.Time, signinType signin.Type, ctx ddtrace.SpanContext) ([]*ent.Signin, error) {
+	span := tracer.StartSpan(
+		"data.signin:ListByTypeSince",
+		tracer.ResourceName("Data.Signin.ListByTypeSince"),
+		tracer.ChildOf(ctx),
+	)
+	defer span.Finish()
+
+	var (
+		entSignins []*ent.Signin
+		err        error
+	)
+
+	if signinType == "All" {
+		entSignins, err = Client.Signin.Query().
+			Where(
+				signin.TimestampGTE(since),
+			).
+			WithUser().
+			All(Ctx)
+	} else {
+		entSignins, err = Client.Signin.Query().
+			Where(
+				signin.TypeEQ(signinType),
+				signin.TimestampGTE(since),
+			).
+			WithUser().
+			All(Ctx)
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	slices.SortStableFunc(entSignins, func(a, b *ent.Signin) int {
+		return a.Timestamp.Compare(b.Timestamp)
+	})
+
+	return entSignins, nil
 }
 
 // HasSigninOnDate reports whether userID has at least one signin of signinType whose timestamp falls on the same calendar day (UTC) as date. The day boundaries MUST be identical to DQuery's (read it first and mirror exactly).
