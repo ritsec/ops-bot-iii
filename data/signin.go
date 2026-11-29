@@ -101,14 +101,15 @@ func (*signin_s) Query(delta time.Duration, signinType signin.Type, ctx ddtrace.
 		err        error
 	)
 
-	if signinType == "All" {
+	switch signinType {
+	case "All": 
 		entSignins, err = Client.Signin.Query().
 			Where(
 				signin.TimestampGTE(time.Now().Add(-delta)),
 			).
 			WithUser().
 			All(Ctx)
-	} else {
+	default:
 		entSignins, err = Client.Signin.Query().
 			Where(
 				signin.TypeEQ(signinType),
@@ -160,7 +161,8 @@ func (s *signin_s) DQuery(date time.Time, signinType signin.Type, ctx ddtrace.Sp
 	// Set end time to end of the day 11:59:59
 	endOfDay := startOfDay.Add(24 * time.Hour).Add(-time.Second)
 
-	if signinType == "All" {
+	switch signinType {
+	case "All":
 		entSignins, err = Client.Signin.Query().
 			Where(
 				signin.TimestampGTE(startOfDay),
@@ -168,7 +170,7 @@ func (s *signin_s) DQuery(date time.Time, signinType signin.Type, ctx ddtrace.Sp
 			).
 			WithUser().
 			All(Ctx)
-	} else {
+	default:
 		entSignins, err = Client.Signin.Query().
 			Where(
 				signin.TypeEQ(signinType),
@@ -202,8 +204,8 @@ func (s *signin_s) DQuery(date time.Time, signinType signin.Type, ctx ddtrace.Sp
 	return pairList, nil
 }
 
-// ListByTypeSince lists all signins of signinType (or all types when signinType is "All") with timestamps at or after since, sorted ascending by timestamp.
-func (*signin_s) ListByTypeSince(since time.Time, signinType signin.Type, ctx ddtrace.SpanContext) ([]*ent.Signin, error) {
+// ListByTypeSince lists signins of signinType (or all types when signinType is "All") with timestamps at or after since, sorted ascending by timestamp. The returned slice is capped at 50 rows (bounded before the user join so only the bounded set loads user objects); the second return value is the exact total number of matching signins, counted with a separate query that has no user join, so callers can report honest totals when the slice is truncated.
+func (*signin_s) ListByTypeSince(since time.Time, signinType signin.Type, ctx ddtrace.SpanContext) ([]*ent.Signin, int, error) {
 	span := tracer.StartSpan(
 		"data.signin:ListByTypeSince",
 		tracer.ResourceName("Data.Signin.ListByTypeSince"),
@@ -221,6 +223,8 @@ func (*signin_s) ListByTypeSince(since time.Time, signinType signin.Type, ctx dd
 			Where(
 				signin.TimestampGTE(since),
 			).
+			Order(ent.Asc(signin.FieldTimestamp)).
+			Limit(50).
 			WithUser().
 			All(Ctx)
 	} else {
@@ -229,18 +233,39 @@ func (*signin_s) ListByTypeSince(since time.Time, signinType signin.Type, ctx dd
 				signin.TypeEQ(signinType),
 				signin.TimestampGTE(since),
 			).
+			Order(ent.Asc(signin.FieldTimestamp)).
+			Limit(50).
 			WithUser().
 			All(Ctx)
 	}
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 
 	slices.SortStableFunc(entSignins, func(a, b *ent.Signin) int {
 		return a.Timestamp.Compare(b.Timestamp)
 	})
 
-	return entSignins, nil
+	var total int
+	if signinType == "All" {
+		total, err = Client.Signin.Query().
+			Where(
+				signin.TimestampGTE(since),
+			).
+			Count(Ctx)
+	} else {
+		total, err = Client.Signin.Query().
+			Where(
+				signin.TypeEQ(signinType),
+				signin.TimestampGTE(since),
+			).
+			Count(Ctx)
+	}
+	if err != nil {
+		return nil, 0, err
+	}
+
+	return entSignins, total, nil
 }
 
 // HasSigninOnDate reports whether userID has at least one signin of signinType whose timestamp falls on the same calendar day (UTC) as date. The day boundaries MUST be identical to DQuery's (read it first and mirror exactly).
@@ -289,4 +314,57 @@ func (*signin_s) CreateWithTimestamp(userID string, signinType signin.Type, time
 		SetType(signinType).
 		SetTimestamp(timestamp).
 		Save(Ctx)
+}
+
+// CreateIfAbsentForDate atomically checks whether userID already has a signin of
+// signinType on the calendar day (UTC) of date and, if not, creates one with the
+// midnight-UTC timestamp for that day. It returns true when a signin was created
+// and false when one already existed. The check and insert run inside a single
+// transaction so concurrent imports cannot both pass the check.
+func (*signin_s) CreateIfAbsentForDate(userID string, signinType signin.Type, date time.Time, ctx ddtrace.SpanContext) (bool, error) {
+	span := tracer.StartSpan(
+		"data.signin:CreateIfAbsentForDate",
+		tracer.ResourceName("Data.Signin.CreateIfAbsentForDate"),
+		tracer.ChildOf(ctx),
+	)
+	defer span.Finish()
+
+	tx, err := Client.Tx(Ctx)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+
+	timestamp := date.Truncate(24 * time.Hour)
+	endOfDay := timestamp.Add(24 * time.Hour).Add(-time.Second)
+
+	exists, err := tx.Signin.Query().
+		Where(
+			signin.HasUserWith(user.IDEQ(userID)),
+			signin.TypeEQ(signinType),
+			signin.TimestampGTE(timestamp),
+			signin.TimestampLTE(endOfDay),
+		).
+		Exist(Ctx)
+	if err != nil {
+		return false, err
+	}
+	if exists {
+		return false, nil
+	}
+
+	entUser, err := tx.User.Get(Ctx, userID)
+	if err != nil {
+		return false, err
+	}
+
+	if _, err := tx.Signin.Create().
+		SetUser(entUser).
+		SetType(signinType).
+		SetTimestamp(timestamp).
+		Save(Ctx); err != nil {
+		return false, err
+	}
+
+	return true, tx.Commit()
 }
