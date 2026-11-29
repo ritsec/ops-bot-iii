@@ -24,10 +24,6 @@ var importEmailRegex = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._%+-]{0,63}@(g
 const (
 	importMaxRows      = 1000
 	importMaxListItems = 10
-
-	// csvManualDeleteNote is appended when the uploaded CSV message could not
-	// be deleted automatically.
-	csvManualDeleteNote = "\nNote: I could not delete the CSV message; please delete it manually."
 )
 
 // Import slash command
@@ -126,13 +122,6 @@ func Import() (*discordgo.ApplicationCommand, func(s *discordgo.Session, i *disc
 				return
 			}
 
-			// Delete the uploaded CSV message so it does not remain in the channel.
-			csvDeleted := true
-			if deleteErr := deleteCSVMessage(s, i, attachment); deleteErr != nil {
-				csvDeleted = false
-				logging.Error(s, "Failed to delete CSV message", i.Member.User, span, logrus.Fields{"error": deleteErr})
-			}
-
 			if len(rows) > importMaxRows {
 				logging.Error(s, fmt.Sprintf("CSV contains %d rows; maximum is %d", len(rows), importMaxRows), i.Member.User, span,
 					logrus.Fields{"rows": len(rows)})
@@ -185,9 +174,6 @@ func Import() (*discordgo.ApplicationCommand, func(s *discordgo.Session, i *disc
 				if len(invalidRows) > 0 {
 					message += fmt.Sprintf("\nInvalid rows (%d): %s", len(invalidRows), cappedList(invalidRows, importMaxListItems))
 				}
-				if !csvDeleted {
-					message += csvManualDeleteNote
-				}
 				if editErr := helpers.IntRespondEdit(s, i, message); editErr != nil {
 					logging.Error(s, editErr.Error(), i.Member.User, span, logrus.Fields{"error": editErr})
 				}
@@ -196,6 +182,16 @@ func Import() (*discordgo.ApplicationCommand, func(s *discordgo.Session, i *disc
 
 			entType := helpers.StringToType(signinTypeString)
 
+			// Resolve all emails to users in a single pass before processing rows.
+			resolvedUsers, ambiguousEmails, err := data.User.FindByEmailBatch(validEmails, span.Context())
+			if err != nil {
+				logging.Error(s, "Failed to look up users", i.Member.User, span, logrus.Fields{"error": err})
+				if editErr := helpers.IntRespondEdit(s, i, "Something went wrong looking up users — please try again later."); editErr != nil {
+					logging.Error(s, editErr.Error(), i.Member.User, span, logrus.Fields{"error": editErr})
+				}
+				return
+			}
+
 			var (
 				importedCount int
 				alreadyList   []string
@@ -203,46 +199,37 @@ func Import() (*discordgo.ApplicationCommand, func(s *discordgo.Session, i *disc
 				lookupErrors  int
 			)
 			for _, email := range validEmails {
-				user, err := data.User.FindByEmail(email, span.Context())
-				if err != nil {
-					logging.Error(s, "Failed to look up user: "+email, i.Member.User, span, logrus.Fields{"email": email, "error": err})
+				if ambiguousEmails[email] {
+					logging.Error(s, "Ambiguous user match: "+email, i.Member.User, span, logrus.Fields{"email": email})
 					lookupErrors++
 					continue
 				}
+				user := resolvedUsers[email]
 				if user == nil {
 					notFoundList = append(notFoundList, email)
 					continue
 				}
 
-				already, err := data.Signin.HasSigninOnDate(user.ID, entType, meetingDate, span.Context())
+				// Atomic check-and-create: the same midnight-UTC day convention DQuery in
+				// data/signin.go uses, so date-based queries attribute the signin to the
+				// meeting's date.
+				created, err := data.Signin.CreateIfAbsentForDate(user.ID, entType, meetingDate, span.Context())
 				if err != nil {
-					logging.Error(s, "Failed to check existing signin: "+email, i.Member.User, span, logrus.Fields{"email": email, "error": err})
-					lookupErrors++
-					continue
-				}
-				if already {
-					alreadyList = append(alreadyList, email)
-					continue
-				}
-
-				// Midnight-UTC timestamp: the same day convention DQuery in data/signin.go
-				// uses, so date-based queries attribute the signin to the meeting's date.
-				if _, err := data.Signin.CreateWithTimestamp(user.ID, entType, meetingDate.Truncate(24*time.Hour), span.Context()); err != nil {
 					logging.Error(s, "Failed to create signin: "+email, i.Member.User, span, logrus.Fields{"email": email, "error": err})
 					lookupErrors++
 					continue
 				}
-				importedCount++
+				if created {
+					importedCount++
+				} else {
+					alreadyList = append(alreadyList, email)
+				}
 			}
 
-			note := ""
-			if !csvDeleted {
-				note = csvManualDeleteNote
-			}
-			message := importSummary(signinTypeString, dateString, importedCount, alreadyList, notFoundList, invalidLines, lookupErrors, importMaxListItems) + note
+			message := importSummary(signinTypeString, dateString, importedCount, alreadyList, notFoundList, invalidLines, lookupErrors, importMaxListItems)
 			if len(message) >= 2000 {
 				// Fall back to counts only; Discord caps message content at 2000 chars.
-				message = importSummary(signinTypeString, dateString, importedCount, alreadyList, notFoundList, invalidLines, lookupErrors, 0) + note
+				message = importSummary(signinTypeString, dateString, importedCount, alreadyList, notFoundList, invalidLines, lookupErrors, 0)
 			}
 
 			if editErr := helpers.IntRespondEdit(s, i, message); editErr != nil {
@@ -255,35 +242,6 @@ func Import() (*discordgo.ApplicationCommand, func(s *discordgo.Session, i *disc
 				signinTypeString, dateString, importedCount, len(alreadyList), len(notFoundList), len(invalidLines), lookupErrors,
 			), i.Member.User, span)
 		}
-}
-
-// deleteCSVMessage removes the channel message carrying the uploaded CSV.
-// Slash command interactions do not include the invocation message's ID, so
-// recent channel history is scanned for a bot-authored message containing the
-// attachment.
-func deleteCSVMessage(s *discordgo.Session, i *discordgo.InteractionCreate, file *discordgo.MessageAttachment) error {
-	if file == nil || file.ID == "" {
-		return fmt.Errorf("no CSV attachment to delete")
-	}
-	if s.State == nil || s.State.User == nil {
-		return fmt.Errorf("session state unavailable; cannot locate CSV message")
-	}
-
-	messages, err := s.ChannelMessages(i.ChannelID, 25, "", "", "")
-	if err != nil {
-		return fmt.Errorf("fetch channel messages: %w", err)
-	}
-	for _, message := range messages {
-		if message.Author == nil || message.Author.ID != s.State.User.ID {
-			continue
-		}
-		for _, attachment := range message.Attachments {
-			if attachment.ID == file.ID {
-				return s.ChannelMessageDelete(i.ChannelID, message.ID)
-			}
-		}
-	}
-	return fmt.Errorf("CSV message not found in recent channel messages")
 }
 
 // importSummary builds the final import report. maxList caps how many emails or
@@ -348,7 +306,11 @@ func parseCsv(file *discordgo.MessageAttachment) ([][]string, error) {
 
 	// Bound the download even if the attachment's reported size is incorrect.
 	limited := &io.LimitedReader{R: response.Body, N: maxSize + 1}
-	rows, err := csv.NewReader(limited).ReadAll()
+	reader := csv.NewReader(limited)
+	// Allow rows with differing field counts so they surface as per-row
+	// validation errors instead of aborting the whole import at parse time.
+	reader.FieldsPerRecord = -1
+	rows, err := reader.ReadAll()
 	if limited.N == 0 {
 		return nil, fmt.Errorf("CSV file exceeds the 10 MiB limit")
 	}

@@ -17,6 +17,9 @@ import (
 // SigninHistory lists when signins of a type occurred within the last N hours/days/weeks
 func SigninHistory() (*discordgo.ApplicationCommand, func(s *discordgo.Session, i *discordgo.InteractionCreate)) {
 	minValue := float64(0)
+	maxValueHours := float64(24 * 31) // ~1 month, expressed in hours
+	maxValueDays := float64(366)
+	maxValueWeeks := float64(52)
 	return &discordgo.ApplicationCommand{
 			Name:                     "signinhistory",
 			Description:              "List when signins of a type occurred within the last N hours/days/weeks",
@@ -35,6 +38,7 @@ func SigninHistory() (*discordgo.ApplicationCommand, func(s *discordgo.Session, 
 					Type:        discordgo.ApplicationCommandOptionInteger,
 					Required:    false,
 					MinValue:    &minValue,
+					MaxValue:    maxValueHours,
 				},
 				{
 					Name:        "days",
@@ -42,6 +46,7 @@ func SigninHistory() (*discordgo.ApplicationCommand, func(s *discordgo.Session, 
 					Type:        discordgo.ApplicationCommandOptionInteger,
 					Required:    false,
 					MinValue:    &minValue,
+					MaxValue:    maxValueDays,
 				},
 				{
 					Name:        "weeks",
@@ -49,6 +54,7 @@ func SigninHistory() (*discordgo.ApplicationCommand, func(s *discordgo.Session, 
 					Type:        discordgo.ApplicationCommandOptionInteger,
 					Required:    false,
 					MinValue:    &minValue,
+					MaxValue:    maxValueWeeks,
 				},
 			},
 		},
@@ -95,22 +101,16 @@ func SigninHistory() (*discordgo.ApplicationCommand, func(s *discordgo.Session, 
 				return
 			}
 
-			entSigninType := helpers.StringToType(signinType)
-
-			since := time.Now().Add(-(time.Duration(hours)*time.Hour + time.Duration(days)*24*time.Hour + time.Duration(weeks)*7*24*time.Hour))
-
-			signins, err := data.Signin.ListByTypeSince(
-				since,
-				entSigninType,
-				span.Context(),
-			)
-			if err != nil {
-				logging.Error(s, err.Error(), i.Member.User, span, logrus.Fields{"error": err})
-				err = s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+			// Bound the combined window before any work happens: it must not exceed
+			// 400 days. The per-unit MaxValue caps above are generous on purpose; this
+			// enforces the total using overflow-safe integer arithmetic.
+			const maxWindowDays = 400
+			if hours > maxWindowDays*24 || days > maxWindowDays || weeks > maxWindowDays/7 || hours+days*24+weeks*168 > maxWindowDays*24 {
+				err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
 					Type: discordgo.InteractionResponseChannelMessageWithSource,
 					Data: &discordgo.InteractionResponseData{
 						Flags:   discordgo.MessageFlagsEphemeral,
-						Content: "Something went wrong querying signins — please try again later.",
+						Content: "The requested window exceeds 400 days — please narrow it down.",
 					},
 				})
 				if err != nil {
@@ -119,8 +119,12 @@ func SigninHistory() (*discordgo.ApplicationCommand, func(s *discordgo.Session, 
 				return
 			}
 
+			entSigninType := helpers.StringToType(signinType)
+
+			since := time.Now().Add(-(time.Duration(hours)*time.Hour + time.Duration(days)*24*time.Hour + time.Duration(weeks)*7*24*time.Hour))
+
 			// Initial message
-			err = s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+			err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
 				Type: discordgo.InteractionResponseChannelMessageWithSource,
 				Data: &discordgo.InteractionResponseData{
 					Flags:   discordgo.MessageFlagsEphemeral,
@@ -129,6 +133,20 @@ func SigninHistory() (*discordgo.ApplicationCommand, func(s *discordgo.Session, 
 			})
 			if err != nil {
 				logging.Error(s, err.Error(), i.Member.User, span, logrus.Fields{"error": err})
+				return
+			}
+
+			signins, total, err := data.Signin.ListByTypeSince(
+				since,
+				entSigninType,
+				span.Context(),
+			)
+			if err != nil {
+				logging.Error(s, err.Error(), i.Member.User, span, logrus.Fields{"error": err})
+				errorMessage := "Something went wrong querying signins — please try again later."
+				if _, editErr := s.InteractionResponseEdit(i.Interaction, &discordgo.WebhookEdit{Content: &errorMessage}); editErr != nil {
+					logging.Error(s, editErr.Error(), i.Member.User, span, logrus.Fields{"error": editErr})
+				}
 				return
 			}
 
@@ -157,8 +175,8 @@ func SigninHistory() (*discordgo.ApplicationCommand, func(s *discordgo.Session, 
 
 					message += fmt.Sprintf("%s - %s\n", signin.Timestamp.UTC().Format("2006-01-02 15:04 UTC"), user.Username)
 				}
-				if len(signins) > maxEntries {
-					message += fmt.Sprintf("(truncated: showing first %d of %d total signins)", maxEntries, len(signins))
+				if total > maxEntries {
+					message += fmt.Sprintf("(truncated: showing first %d of %d total signins)", maxEntries, total)
 				}
 			}
 
