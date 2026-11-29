@@ -1,10 +1,11 @@
 package data
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
-	"database/sql"
+	"sync"
 	"time"
 
 	"github.com/ritsec/ops-bot-iii/ent"
@@ -17,6 +18,8 @@ import (
 
 // Signin is the interface for interacting with the signin table
 type signin_s struct{}
+
+var createIfAbsentForDateMu sync.Mutex
 
 // Create creates a new signin for a user
 func (*signin_s) Create(userID string, signinType signin.Type, ctx ddtrace.SpanContext) (*ent.Signin, error) {
@@ -325,6 +328,9 @@ func (*signin_s) CreateWithTimestamp(userID string, signinType signin.Type, time
 // and false when one already existed. The check and insert run inside a single
 // transaction so concurrent imports cannot both pass the check.
 func (*signin_s) CreateIfAbsentForDate(userID string, signinType signin.Type, date time.Time, ctx ddtrace.SpanContext) (bool, error) {
+	createIfAbsentForDateMu.Lock()
+	defer createIfAbsentForDateMu.Unlock()
+
 	span := tracer.StartSpan(
 		"data.signin:CreateIfAbsentForDate",
 		tracer.ResourceName("Data.Signin.CreateIfAbsentForDate"),
