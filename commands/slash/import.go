@@ -19,7 +19,7 @@ import (
 	"gopkg.in/DataDog/dd-trace-go.v1/ddtrace/tracer"
 )
 
-var importEmailRegex = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._%+-]{0,63}@(g\.)?rit\.edu$`)
+var importEmailRegex = regexp.MustCompile(`(?i)^[a-z0-9][a-z0-9._%+-]{0,63}@(g\.)?rit\.edu$`)
 
 const (
 	importMaxRows      = 1000
