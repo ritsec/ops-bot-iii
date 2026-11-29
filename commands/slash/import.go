@@ -19,9 +19,7 @@ import (
 	"gopkg.in/DataDog/dd-trace-go.v1/ddtrace/tracer"
 )
 
-// importEmailRegex validates a single email address (local part capped at 64
-// chars by the regex; total length is additionally checked against 254).
-var importEmailRegex = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._%+-]{0,63}@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$`)
+var importEmailRegex = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._%+-]{0,63}@(g\.)?rit\.edu$`)
 
 const (
 	importMaxRows      = 1000
