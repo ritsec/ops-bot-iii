@@ -81,8 +81,9 @@ func SigninTypeArray() [19]string {
 
 // SigninTypeChoices returns the dropdown choices for all signin types, derived from SigninTypeArray().
 func SigninTypeChoices() []*discordgo.ApplicationCommandOptionChoice {
-	choices := make([]*discordgo.ApplicationCommandOptionChoice, 0, len(SigninTypeArray()))
-	for _, t := range SigninTypeArray() {
+	signinTypes := SigninTypeArray()
+	choices := make([]*discordgo.ApplicationCommandOptionChoice, 0, len(signinTypes))
+	for _, t := range signinTypes {
 		choices = append(choices, &discordgo.ApplicationCommandOptionChoice{Name: t, Value: t})
 	}
 	return choices
