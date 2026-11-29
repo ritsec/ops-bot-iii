@@ -257,8 +257,6 @@ func emailLocalPart(email string) string {
 		local = email[:at]
 	}
 	local = strings.ToLower(local)
-	if strings.HasPrefix(local, "g.") {
-		local = local[len("g."):]
-	}
+	local = strings.TrimPrefix(local, "g.")
 	return local
 }
