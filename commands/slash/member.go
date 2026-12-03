@@ -39,6 +39,9 @@ var (
 
 	// Role ID of the alumni role
 	alumniRole string = config.GetString("commands.member.alumni_role_id")
+
+	// Role ID of the member-verified role
+	memberVerifiedRole string = config.GetString("commands.member.member_verified_role_id")
 )
 
 // notReceivedCooldown tracks the last time a verification email was sent in
@@ -404,8 +407,23 @@ func addMemberRole(s *discordgo.Session, i *discordgo.InteractionCreate, userEma
 		return err
 	}
 
+	// member-verified role granted only when a verified email was recorded
+	if userEmail != "" {
+		if err := addMemberVerifiedRole(s, i.GuildID, i.Member.User.ID); err != nil {
+			return err
+		}
+		logging.Debug(s, "Given member-verified role to user", i.Member.User, span)
+	}
+
 	logging.Debug(s, fmt.Sprintf("User successfully verified:\n Email:`%v`\nAttempts:`%d`", userEmail, attempts), i.Member.User, span)
 	return nil
+}
+
+// addMemberVerifiedRole adds the member-verified role to a user who now has a
+// verified email in the database. The call is idempotent: Discord no-ops
+// adding a role the user already holds.
+func addMemberVerifiedRole(s *discordgo.Session, guildID, userID string) error {
+	return s.GuildMemberRoleAdd(guildID, userID, memberVerifiedRole)
 }
 
 // getVerificationCode sends the user a verification code and waits for them to respond with it

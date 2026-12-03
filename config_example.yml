@@ -55,6 +55,7 @@ commands:
         prospective_role_id: 
         staff_role_id: 
         alumni_role_id: 
+        member_verified_role_id: 
     purge:
         channel_id:
     vote:
