@@ -395,24 +395,31 @@ func addMemberRole(s *discordgo.Session, i *discordgo.InteractionCreate, userEma
 	}
 	logging.Debug(s, "Given member role to user", i.Member.User, span)
 
-	// add email to user
-	_, err = data.User.SetEmail(i.Member.User.ID, userEmail, span.Context())
-	if err != nil {
-		return err
-	}
-
-	// mark user as verified
-	_, err = data.User.MarkVerified(i.Member.User.ID, span.Context())
-	if err != nil {
-		return err
-	}
-
-	// member-verified role granted only when a verified email was recorded
+	// Record the email only when one is provided. addMemberRole is also called
+	// for already-verified users with an empty email; an empty argument must
+	// not erase an email that is already on file.
 	if userEmail != "" {
-		if err := addMemberVerifiedRole(s, i.GuildID, i.Member.User.ID); err != nil {
+		if _, err = data.User.SetEmail(i.Member.User.ID, userEmail, span.Context()); err != nil {
 			return err
 		}
-		logging.Debug(s, "Given member-verified role to user", i.Member.User, span)
+	}
+
+	// mark user as verified; the returned record carries the email now on file
+	entUser, err := data.User.MarkVerified(i.Member.User.ID, span.Context())
+	if err != nil {
+		return err
+	}
+
+	// member-verified role (best-effort) granted from the stored email, which is
+	// the authoritative record — not the (possibly empty) argument. A failure
+	// here must not roll back the member/email/verified state above or drop the
+	// caller's success message; /grantverifiedroles is the remediation.
+	if entUser.Email != "" {
+		if err := addMemberVerifiedRole(s, i.GuildID, i.Member.User.ID); err != nil {
+			logging.Error(s, err.Error(), i.Member.User, span, logrus.Fields{"error": err})
+		} else {
+			logging.Debug(s, "Given member-verified role to user", i.Member.User, span)
+		}
 	}
 
 	logging.Debug(s, fmt.Sprintf("User successfully verified:\n Email:`%v`\nAttempts:`%d`", userEmail, attempts), i.Member.User, span)

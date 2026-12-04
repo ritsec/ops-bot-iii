@@ -32,6 +32,16 @@ func GrantVerifiedRoles() (*discordgo.ApplicationCommand, func(s *discordgo.Sess
 			eligible, err := data.User.ListVerifiedEmailUsers(span.Context())
 			if err != nil {
 				logging.Error(s, err.Error(), i.Member.User, span, logrus.Fields{"error": err})
+				err = s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+					Type: discordgo.InteractionResponseChannelMessageWithSource,
+					Data: &discordgo.InteractionResponseData{
+						Flags:   discordgo.MessageFlagsEphemeral,
+						Content: "Something went wrong while looking up eligible users. Please try again.",
+					},
+				})
+				if err != nil {
+					logging.Error(s, err.Error(), i.Member.User, span, logrus.Fields{"error": err})
+				}
 				return
 			}
 
