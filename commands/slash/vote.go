@@ -20,6 +20,9 @@ import (
 var (
 	// VoteURL is the URL for the vote page
 	VoteURL = config.GetString("commands.vote.url")
+
+	// VoteSigninCutoff is the earliest signin timestamp that counts toward vote eligibility
+	VoteSigninCutoff = time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
 )
 
 // Vote is a slash command that creates a vote
@@ -165,7 +168,7 @@ func Vote() (*discordgo.ApplicationCommand, func(s *discordgo.Session, i *discor
 				options := make([]string, len(rawOptions))
 				copy(options, rawOptions)
 
-				signins, err := data.Signin.GetSignins(i.Member.User.ID, span.Context())
+				signins, err := data.Signin.GetSigninsSince(i.Member.User.ID, VoteSigninCutoff, span.Context())
 				if err != nil {
 					logging.Error(s, err.Error(), i.Member.User, span_voteSlug)
 					return
@@ -176,7 +179,7 @@ func Vote() (*discordgo.ApplicationCommand, func(s *discordgo.Session, i *discor
 						Type: discordgo.InteractionResponseChannelMessageWithSource,
 						Data: &discordgo.InteractionResponseData{
 							Flags:   discordgo.MessageFlagsEphemeral,
-							Content: "Error: You must have at least 3 signins to vote",
+							Content: "Error: You must have at least 3 signins since August 2026 to vote",
 						},
 					})
 					if err != nil {

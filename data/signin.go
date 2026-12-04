@@ -55,6 +55,23 @@ func (*signin_s) GetSignins(id string, ctx ddtrace.SpanContext) (int, error) {
 		Count(Ctx)
 }
 
+// GetSigninsSince gets the number of signins for a user made at or after since
+func (*signin_s) GetSigninsSince(id string, since time.Time, ctx ddtrace.SpanContext) (int, error) {
+	span := tracer.StartSpan(
+		"data.signin:GetSigninsSince",
+		tracer.ResourceName("Data.Signin.GetSigninsSince"),
+		tracer.ChildOf(ctx),
+	)
+	defer span.Finish()
+
+	return Client.Signin.Query().
+		Where(
+			signin.HasUserWith(user.IDEQ(id)),
+			signin.TimestampGTE(since),
+		).
+		Count(Ctx)
+}
+
 // GetSigninsByType gets all signins for a user of a specific type
 func (*signin_s) GetSigninsByType(id string, signinType signin.Type, ctx ddtrace.SpanContext) (int, error) {
 	span := tracer.StartSpan(
