@@ -39,6 +39,7 @@ func populateSlashCommands(ctx ddtrace.SpanContext) {
 	SlashCommands["verify"] = slash.Verify
 	SlashCommands["import"] = slash.Import
 	SlashCommands["signinhistory"] = slash.SigninHistory
+	SlashCommands["grantverifiedroles"] = slash.GrantVerifiedRoles
 }
 
 // populateHandlers populates the Handlers map with all of the handlers
