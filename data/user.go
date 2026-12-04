@@ -152,7 +152,35 @@ func (*user_s) EmailExists(id string, email string, ctx ddtrace.SpanContext) boo
 	return exists
 }
 
-// GetVerificationAttempts returns the amount of verification attempts the user has
+// ListVerifiedEmailUsers returns the Discord IDs of all users who have a verified
+// email in the database (a non-empty email and the verified flag set)
+func (*user_s) ListVerifiedEmailUsers(ctx ddtrace.SpanContext) ([]string, error) {
+	span := tracer.StartSpan(
+		"data.user:ListVerifiedEmailUsers",
+		tracer.ResourceName("Data.User.ListVerifiedEmailUsers"),
+		tracer.ChildOf(ctx),
+	)
+	defer span.Finish()
+
+	users, err := Client.User.Query().
+		Where(
+			user.EmailNEQ(""),
+			user.Verified(true),
+		).
+		All(Ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	ids := make([]string, len(users))
+	for i, u := range users {
+		ids[i] = u.ID
+	}
+
+	return ids, nil
+}
+
+// GetVerificationAttempts returns the amount of verification attempts a user has
 func (*user_s) GetVerificationAttempts(id string, ctx ddtrace.SpanContext) (int, error) {
 	span := tracer.StartSpan(
 		"data.user:GetVerificationAttempts",

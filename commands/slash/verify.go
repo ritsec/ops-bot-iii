@@ -122,6 +122,15 @@ func Verify() (*discordgo.ApplicationCommand, func(s *discordgo.Session, i *disc
 						return
 					}
 
+					// member-verified role (best-effort) granted because the user now
+					// has a verified email in the DB. The verified state is already
+					// committed above, so a role-add failure (e.g. role not
+					// configured) must not drop the success message;
+					// /grantverifiedroles is the remediation.
+					if err := addMemberVerifiedRole(s, i.GuildID, i.Member.User.ID); err != nil {
+						logging.Error(s, err.Error(), i.Member.User, span, logrus.Fields{"error": err})
+					}
+
 					msg := "You have been verified as a member of RITSEC. Welcome!"
 					_, err = s.InteractionResponseEdit(i.Interaction, &discordgo.WebhookEdit{
 						Content: &msg,
