@@ -28,6 +28,15 @@ var (
 	ddHostname string = config.GetString("commands.heartbeat.datadog.hostname")
 )
 
+// ddServiceCheck is the body shape expected by the Datadog Service Checks API
+// (https://docs.datadoghq.com/api/latest/service-checks/submit-a-service-check/)
+type ddServiceCheck struct {
+	Check    string   `json:"check"`
+	HostName string   `json:"host_name"`
+	Status   int      `json:"status"`
+	Tags     []string `json:"tags"`
+}
+
 // Heartbeat is a scheduled task that sends a heartbeat to the configured push-based life check
 func Heartbeat(s *discordgo.Session, quit chan interface{}) error {
 	ticker := time.NewTicker(10 * time.Second)
@@ -81,23 +90,27 @@ func sendKumaHeartbeat() error {
 	return nil
 }
 
-// sendDatadogHeartbeat POSTs a heartbeat to the Datadog push-based heartbeat API
+// sendDatadogHeartbeat submits a service check to the Datadog Service Checks API
+// (https://docs.datadoghq.com/api/latest/service-checks/)
 func sendDatadogHeartbeat() error {
 	site := ddSite
 	if site == "" {
 		site = "datadoghq.com"
 	}
 
-	body, err := json.Marshal(map[string]string{
-		"hostname": ddHostname,
-	})
+	body, err := json.Marshal([]ddServiceCheck{{
+		Check:    "ops-bot-iii.heartbeat",
+		HostName: ddHostname,
+		Status:   0, // OK
+		Tags:     []string{},
+	}})
 	if err != nil {
 		return err
 	}
 
 	req, err := http.NewRequest(
 		http.MethodPost,
-		fmt.Sprintf("https://api.%s/api/v1/heartbeat", site),
+		fmt.Sprintf("https://api.%s/api/v1/check_run", site),
 		bytes.NewReader(body),
 	)
 	if err != nil {
